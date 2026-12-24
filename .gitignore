@@ -19,4 +19,5 @@ src-tauri/engine/
 # Node / Vite
 node_modules/
 /dist/
+/release/
 *.tsbuildinfo

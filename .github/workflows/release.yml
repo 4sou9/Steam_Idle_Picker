@@ -1,0 +1,82 @@
+# Builds the release files from the tagged source, attests them and opens a draft release.
+# Run it by hand (workflow_dispatch) to try the build without releasing anything.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx tauri build --ci -- --locked
+      - run: cargo test --workspace --locked
+      - name: Package
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: ./scripts/package-release.ps1 -Tag $env:TAG
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+
+  # Separate from the build, so that no dependency's build code runs with these permissions.
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS.txt
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          {
+            echo "## 変更点"
+            echo
+            echo "（公開前に書く）"
+            echo
+            echo "## ダウンロード"
+            echo
+            echo "- \`-setup.exe\`: インストーラー"
+            echo "- \`-portable.zip\`: インストール不要版。展開して中の EXE を実行"
+            echo
+            echo "署名のないソフトなので、Windows の警告が出ることがあります。何を変更するソフトか、本物かどうかの確かめ方は [README](https://github.com/$GH_REPO#before-you-install) にあります。"
+            echo
+            echo "## SHA-256"
+            echo
+            echo '```'
+            cat release/SHA256SUMS.txt
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" release/* --draft --verify-tag --title "Steam Idle Picker $TAG" --notes-file notes.md
