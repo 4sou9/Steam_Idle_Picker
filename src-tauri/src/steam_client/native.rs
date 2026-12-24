@@ -112,7 +112,8 @@ impl ISteamApps001 {
     pub fn get_app_data(&self, app_id: u32, key: &str) -> Option<String> {
         const VALUE_LEN: usize = 1024;
         let key_c = to_cstring(key);
-        let mut buf = vec![0u8; VALUE_LEN];
+        // One byte more than announced, so the result is always NUL-terminated.
+        let mut buf = vec![0u8; VALUE_LEN + 1];
 
         unsafe {
             let f: extern "C" fn(*mut c_void, u32, *const c_char, *mut c_char, i32) -> i32 =

@@ -26,7 +26,7 @@ pub fn get_installed_games() -> Vec<SteamGame> {
             if !file_name.starts_with("appmanifest_") || !file_name.ends_with(".acf") {
                 continue;
             }
-            let Ok(content) = fs::read_to_string(&path) else {
+            let Some(content) = read_text(&path) else {
                 continue;
             };
             games.extend(parse_app_manifest(&content));
@@ -36,12 +36,18 @@ pub fn get_installed_games() -> Vec<SteamGame> {
     games
 }
 
+/// Steam can cut a name in the middle of a character (e.g. a friend's name in
+/// localconfig.vdf), so invalid UTF-8 must not make the whole file unreadable.
+fn read_text(path: &Path) -> Option<String> {
+    fs::read(path).ok().map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// `steamapps` folders of every library, without duplicates. libraryfolders.vdf
 /// usually lists the Steam install folder itself as well.
 fn library_paths(steam_path: &Path) -> Vec<PathBuf> {
     let mut paths = vec![steam_path.join("steamapps")];
     let folders_vdf = steam_path.join("steamapps").join("libraryfolders.vdf");
-    if let Ok(content) = fs::read_to_string(&folders_vdf) {
+    if let Some(content) = read_text(&folders_vdf) {
         paths.extend(
             parse_library_folders(&content)
                 .into_iter()
@@ -93,7 +99,7 @@ pub fn get_local_config_app_ids() -> Vec<u32> {
 
     if let Some(user) = get_active_user() {
         let config_path = user_data_path.join(user.to_string()).join("config").join("localconfig.vdf");
-        if let Ok(content) = fs::read_to_string(&config_path) {
+        if let Some(content) = read_text(&config_path) {
             return parse_local_config_app_ids(&content);
         }
     }
@@ -105,7 +111,7 @@ pub fn get_local_config_app_ids() -> Vec<u32> {
     let mut ids = Vec::new();
     for entry in entries.flatten() {
         let config_path = entry.path().join("config").join("localconfig.vdf");
-        let Ok(content) = fs::read_to_string(&config_path) else {
+        let Some(content) = read_text(&config_path) else {
             continue;
         };
         ids.extend(parse_local_config_app_ids(&content));
@@ -206,6 +212,18 @@ mod tests {
             folders,
             vec![PathBuf::from(r"C:\Program Files (x86)\Steam"), PathBuf::from(r"D:\SteamLibrary")]
         );
+    }
+
+    #[test]
+    fn reads_files_with_invalid_utf8() {
+        let path = std::env::temp_dir().join(format!("sip-localconfig-{}.vdf", std::process::id()));
+        let mut bytes = br#""UserLocalConfigStore" { "friends" { "1" { "name" ""#.to_vec();
+        bytes.extend_from_slice(&"\u{3042}".as_bytes()[..2]);
+        bytes.extend_from_slice(br#"" } } "Software" { "Valve" { "Steam" { "apps" { "440" { } } } } } }"#);
+        fs::write(&path, bytes).unwrap();
+        let ids = parse_local_config_app_ids(&read_text(&path).unwrap());
+        let _ = fs::remove_file(&path);
+        assert_eq!(ids, vec![440]);
     }
 
     #[test]

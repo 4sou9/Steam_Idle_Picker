@@ -80,7 +80,12 @@ pub fn load_settings() -> AppSettings {
     let Ok(content) = fs::read_to_string(settings_path()) else {
         return AppSettings::default();
     };
-    serde_json::from_str(&content).unwrap_or_default()
+    // Set an unreadable file aside: the next save would otherwise overwrite the
+    // selection and favorites that can still be recovered from it by hand.
+    serde_json::from_str(&content).unwrap_or_else(|_| {
+        let _ = fs::rename(settings_path(), settings_path().with_extension("json.broken"));
+        AppSettings::default()
+    })
 }
 
 pub fn save_settings(settings: &AppSettings) {
